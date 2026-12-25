@@ -1,27 +1,43 @@
-# Wi-Fi-Deployment-Planning-Using-a-Multi-Metric-Decision-Layer-Function
+# Wi-Fi Deployment Planning Using a Multi-Metric Decision Layer
+
+Developed as a team project for Wireless and Mobile Communications (BECE317L), a sixth-semester course in the B.Tech Electronics and Communication Engineering programme at VIT Chennai (January to May 2026).
 
 ## Overview
-Traditional Wi-Fi deployment planning relies on simple heuristics — like capping the number of users per Access Point (AP) — which fail to capture the real, multi-dimensional nature of network congestion. 
-This project proposes an alternative: a Network Health Index (NHI), a composite metric that combines five key performance indicators into a single, interpretable score.
 
-The system simulates an IEEE 802.11 Wi-Fi infrastructure network in NetSim under increasing load (2 to 20 nodes transmitting CBR traffic), extracts performance metrics, and processes them in Python to classify the network's health as:
+Wi-Fi planning often relies on a simple rule, such as a maximum number of users per access point (AP). This project asks how performance actually changes as more devices join one AP, and when the network stops being good enough for voice calls.
 
-🟢 Suitable (Optimal)
-🟡 Risky (Degraded)
-🔴 Unsuitable (Failure)
+We simulated an IEEE 802.11 network in NetSim with 2 to 20 wireless nodes sending constant bit rate (CBR) traffic to a wired node through one AP. Each node sent 4,950 packets of 512 bytes, about 50 per second. We analysed the results in Python in two ways:
 
-## Key Features
-* Multi-metric evaluation across throughput, delay, packet loss, collision rate, and backoff failure rate
-* Dynamic weighting — metric importance adapts based on current network conditions rather than using static weights
-* Min-max normalization with epsilon handling to avoid divide-by-zero and score collapse
-* Adaptive thresholding using quantile-based cutoffs (70th/40th percentile) instead of fixed thresholds
-* Critical point detection — automatically identifies the node count at which the network becomes unsuitable
-* Visualization suite — NHI vs. nodes, metric trends, weighted contribution breakdown, weight evolution, and decision zone plots
+- **Network Health Index (NHI):** combines five metrics into one score from 0 to 10, to compare the simulated networks with each other.
+- **Voice-call decision:** labels each network Suitable, Acceptable or Unsuitable using fixed delay, jitter and packet loss limits.
 
-## Block Diagram
-<img width="1027" height="606" alt="Screenshot 2026-07-25 173156" src="https://github.com/user-attachments/assets/c2465fae-c4bc-40c9-b661-289d45ba8087" />
+## Main result
 
-## Theoretical Background
+| Nodes | Throughput per node (Mbps) | Delay (ms) | Jitter (ms) | Packet loss (%) | Wi-Fi collisions (%) | NHI | Voice calls |
+|---:|---:|---:|---:|---:|---:|---:|---|
+| 2 | 0.202 | 0.57 | 0.25 | 1.20 | 7.2 | 10.00 | 🟡 Acceptable |
+| 4 | 0.199 | 0.89 | 0.51 | 2.99 | 17.5 | 8.68 | 🟡 Acceptable |
+| 6 | 0.195 | 1.23 | 0.76 | 4.92 | 26.3 | 7.35 | 🔴 Unsuitable |
+| 10 | 0.187 | 1.97 | 1.25 | 8.54 | 39.3 | 4.96 | 🔴 Unsuitable |
+| 14 | 0.181 | 2.83 | 1.76 | 11.71 | 48.4 | 2.82 | 🔴 Unsuitable |
+| 20 | 0.172 | 4.15 | 2.47 | 15.82 | 57.3 | 0.50 | 🔴 Unsuitable |
+
+In this setup, packet loss is the limiting factor. Delay and jitter stay far below the voice limits at every size, but packet loss passes 3% between 4 and 6 nodes. At 20 nodes, more than half of the data frames sent over Wi-Fi collide. See [results.md](results.md) for the network diagrams and charts.
+
+## Block diagram
+
+```mermaid
+flowchart LR
+    A["NetSim simulation<br/>2, 4, 6, 10, 14, 20 nodes"] --> B["Raw results<br/>data/*.csv"]
+    B --> C["Five metrics<br/>throughput, delay, jitter,<br/>packet loss, collision rate"]
+    C --> D["Network Health Index<br/>relative score, 0-10"]
+    C --> E["Voice-call decision<br/>Suitable / Acceptable / Unsuitable"]
+    D --> F["Charts and results table"]
+    E --> F
+```
+
+## Background
+
 IEEE 802.11 networks use a MAC-layer protocol called CSMA/CA (Carrier Sense Multiple Access with Collision Avoidance) to arbitrate shared-medium access. Since wireless nodes cannot detect collisions while transmitting (unlike wired Ethernet's CSMA/CD), 802.11 relies on collision avoidance rather than detection:
 
 * Before transmitting, a node senses the channel and waits if it's busy: If the channel is free, the node waits a random backoff interval before transmitting, reducing the chance two nodes transmit simultaneously.
@@ -30,62 +46,76 @@ IEEE 802.11 networks use a MAC-layer protocol called CSMA/CA (Carrier Sense Mult
 This mechanism, formally analyzed in Bianchi's Distributed Coordination Function (DCF) model (Bianchi, 2000), is efficient at low node density but degrades non-linearly as more nodes contend for the same AP. As node count rises:
 
 * The probability of simultaneous transmission attempts increases → collision rate rises
-* Nodes spend more time backing off and retrying → delay and backoff failure rate rise
+* Nodes spend more time backing off and retrying → delay and jitter rise
 * Failed/retried packets consume airtime without delivering data → effective throughput falls
 * Retry limits are eventually exceeded → packets are dropped, raising packet loss
 
 These five effects are coupled — they don't degrade independently — which is precisely why a single metric (e.g., just throughput) gives an incomplete picture of network health, and motivates a composite index approach.
 
-## Limitations of Heuristic Deployment Planning
+## Method
 
-Conventional deployment planning imposes a static cap (e.g., "25 users per AP") derived from rule-of-thumb estimates or vendor airtime-utilization guidelines. This approach has two theoretical weaknesses:
+### Metrics
 
-* It is metric-blind. A fixed user cap doesn't account for traffic pattern, packet size, or the specific mix of delay/loss/collision behavior a network is actually experiencing — two networks with the same node count can have very different health depending on application demand.
-* It is non-adaptive. The relative importance of throughput vs. delay vs. loss changes depending on how congested the network already is; a static rule can't reflect this.
-  
-## The Network Health Index (NHI): Theoretical Formulation
-The NHI is designed to address both weaknesses using a weighted, normalized composite scoring function — a common approach in multi-criteria decision analysis (MCDA).
+All metrics are calculated by `wifi_nhi.py` from the raw NetSim files in `data/`.
 
-* Step 1 — Normalization. Each raw metric is rescaled to a common [0,1] range using min-max normalization:
-  * X_norm = (X − X_min) / (X_max − X_min).
-  * For metrics where lower is better (delay, packet loss, collision rate, backoff failure), the score is inverted:
-     * Score = 1 − X_norm
+- **Throughput, delay and jitter:** average across all nodes
+- **Packet loss:** share of generated packets that never reached the wired node
+- **Wi-Fi collision rate:** share of data frames sent over the Wi-Fi link that collided, including retransmissions
 
-This ensures all five metrics are directionally consistent — a higher score always means better network health — before they're combined. A small epsilon term is added to the denominator to avoid division-by-zero when a metric is constant across all samples, and scores are clipped to a minimum of 0.05 to prevent a metric from collapsing to zero and being effectively erased from the composite.
+### 1. Network Health Index
 
-* Step 2 — Dynamic Weighting. Rather than fixed weights, each metric's weight is computed as a function of how degraded that metric currently is relative to its worst observed value.
-  * For example, the packet loss weight grows as packet loss itself grows:
-      * w_PL = 0.2 + 0.2 × (PacketLoss / PacketLoss_max)
+1. **Score each metric** from 0.05 (worst) to 1 (best) using min-max scaling. For delay, jitter, packet loss and collision rate, lower is better, so the score is inverted.
+2. **Weight each metric.** A metric's weight grows as it gets worse. For packet loss: `w_PL = 0.2 + 0.2 × (PacketLoss / PacketLoss_max)`. All weights are then scaled to add up to 1.
+3. **Combine:** `NHI = 10 × Σ(weight × score)`
 
-All weights are then normalized so they sum to 1. The intuition: as a network becomes more congested, the metrics driving that congestion should count for more in the final score — the model self-adjusts its own sensitivity rather than treating all five factors as equally important at all times.
+Because the scaling uses the best and worst networks in the dataset, the NHI is a **relative** score. It ranks these networks but does not say whether one is good in absolute terms.
 
-* Step 3 — Composite Score. The final Network Health Index combines the weighted scores and rescales to a 0–10 range for interpretability:
-  * NHI = Σ(w_i × score_i) × 10
+### 2. Voice-call decision
 
-* Step 4 — Adaptive Decision Thresholds. Instead of hardcoded cutoffs, thresholds are derived from the quantiles of the observed NHI distribution itself (70th and 40th percentile), making the classification self-calibrating to the specific dataset rather than relying on arbitrary fixed numbers:
+| Label | One-way delay | Jitter | Packet loss | Basis |
+|---|---|---|---|---|
+| 🟢 Suitable | up to 150 ms | up to 30 ms | up to 1% | Common VoIP guideline |
+| 🟡 Acceptable | up to 400 ms | not limited | up to 3% | ITU-T G.1010 |
+| 🔴 Unsuitable | above 400 ms | not limited | above 3% | Fails the Acceptable limits |
 
-  * NHI > 70th percentile → Suitable
-  * NHI > 40th percentile → Risky
-  * Otherwise → Unsuitable
+These limits are fixed, so a network's label does not depend on the other networks in the dataset.
 
-This is conceptually similar to statistical process control, where thresholds are derived from a system's own behavior rather than imposed externally.
+## Running it
 
-## Why This Matters
+```bash
+pip install pandas numpy matplotlib
+python wifi_nhi.py
+```
 
-The theoretical contribution isn't the individual metrics (which are standard 802.11 performance indicators) — it's the decision layer on top of them: a reproducible, quantitative way to convert five interacting, sometimes contradictory signals into a single actionable classification, without relying on a network engineer's subjective judgment call.
+This reads the files in `data/`, prints the results and saves the charts in `images/`.
 
-## Methodology
-* Configure and run Wi-Fi simulations in NetSim for varying node counts (2, 4, 6, 10, 14, 20)
-* Collect performance metrics: throughput, delay, packet loss, collision rate, backoff failure rate
-* Normalize each metric to a common [0.05, 1] scale (inverted for "lower is better" metrics)
-* Compute dynamic weights per metric based on relative performance degradation
-* Calculate the composite NHI score: NHI = Σ(weight_i × score_i) × 10
-* Classify network health against adaptive quantile-based thresholds
-* Visualize results and compare against traditional heuristic-based methods
+## Limitations
 
-## Tech Stack
-* NetSim — network topology design and simulation (AP, wireless nodes, switch, wired backbone, CBR traffic)
-* Python 3
-  * pandas — data handling
-  * numpy — numerical computation
-  * matplotlib — visualization
+- Only six network sizes were simulated, with one AP and one traffic type.
+- The traffic was CBR, not real voice calls.
+- Each network size has one simulation run, so there are no error bars.
+- The delay is only for this small simulated network. Real calls also include codec, buffering and internet delay.
+- Packet loss depends on how many times a node retries after a collision. The NetSim retry limit was not varied, and real Wi-Fi devices may retry more often and lose fewer packets.
+- The base weights in the NHI were chosen by us and have not been validated against user experience.
+
+## Revision note
+
+Revised in December 2026. The first version (July 2026) set its decision thresholds from percentiles of the dataset. This version uses fixed voice-call limits, calculates every metric directly from the raw NetSim files, measures collisions on the Wi-Fi link only, and uses jitter in place of backoff failure rate.
+
+## Team and Contributions
+
+| Member | Main focus |
+|---|---|
+| **Janaki R** | Python code: NHI calculation, classification and charts |
+| **V Shreya** | Dataset collection from the NetSim simulations |
+| **G R Shivaranjani** | Documentation |
+
+## Tools
+
+NetSim, Python 3, pandas, NumPy, Matplotlib
+
+## References
+
+- G. Bianchi, "Performance analysis of the IEEE 802.11 distributed coordination function," IEEE Journal on Selected Areas in Communications, 2000.
+- ITU-T Recommendation G.1010, "End-user multimedia QoS categories," 2001.
+- ITU-T Recommendation G.114, "One-way transmission time," 2003.
